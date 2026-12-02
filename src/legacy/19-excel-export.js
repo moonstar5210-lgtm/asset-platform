@@ -80,7 +80,7 @@
   const fmtShow = (v, t) => (t === 'money' || t === 'int') && v != null && v !== '' ? Number(v).toLocaleString('en-US') : t === 'pct' || t === 'rate' ? '00.00%' : v;
 
   // columns: [{ h: '머리글', t: 'text'|'money'|'int'|'pct'|'rate'|'date', sum?: true }], rows: 값 배열의 배열
-  // opts: { total: '합계', filter: true, freeze: true, fn: 'SUBTOTAL'|'SUM' }
+  // opts: { total: '합계', filter: true, freeze: true, fn: 'SUBTOTAL'|'SUM', exclCol: '제외'가 적힌 줄을 합계에서 뺄 열 번호(0부터) }
   function table(sh, columns, rows, opts = {}) {
     const ws = sh.ws, hr = sh.row;
     columns.forEach((c, i) => {
@@ -110,8 +110,16 @@
         if (i === 0) cell.value = opts.total;
         if (c.sum) {
           const letter = ws.getColumn(i + 1).letter;
-          const result = rows.reduce((s, r) => s + (Number(r[i]) || 0), 0);
-          cell.value = { formula: (fn === 'SUBTOTAL' ? 'SUBTOTAL(109,' : 'SUM(') + letter + first + ':' + letter + last + ')', result };
+          const counted = (r) => opts.exclCol == null || r[opts.exclCol] !== '제외';
+          const result = rows.reduce((s, r) => s + (counted(r) ? Number(r[i]) || 0 : 0), 0);
+          let formula = (fn === 'SUBTOTAL' ? 'SUBTOTAL(109,' : 'SUM(') + letter + first + ':' + letter + last + ')';
+          if (opts.exclCol != null) {   // 필터를 걸어도 맞게 계산되고, '제외' 표시된 줄은 뺍니다.
+            const ex = ws.getColumn(opts.exclCol + 1).letter;
+            formula = fn === 'SUBTOTAL'
+              ? 'SUMPRODUCT(SUBTOTAL(109,OFFSET(' + letter + first + ',ROW(' + letter + first + ':' + letter + last + ')-ROW(' + letter + first + '),0,1)),--(' + ex + first + ':' + ex + last + '<>"제외"))'
+              : 'SUMIF(' + ex + first + ':' + ex + last + ',"<>제외",' + letter + first + ':' + letter + last + ')';
+          }
+          cell.value = { formula, result };
           cell.numFmt = FMT[c.t] || FMT.money;
           fit(sh, i, fmtShow(result, c.t));
         }
@@ -145,7 +153,7 @@
     const g = kv(sh, [['현재 현금성자산', digits(txt('goalCurrent'))], ['목표 금액', tgt], ['달성률', digits(txt('goalCurrent')) / tgt]], { v: '값' });
     sh.ws.getCell(g.last, 2).numFmt = FMT.pct;   // 마지막 줄(달성률)만 비율 서식
     // 자산 구성 비중
-    const list = monthAssets();
+    const list = monthAssets().filter((x) => !x.excludeTotal);   // ‘합계 제외’ 항목은 구성 비중에서도 뺍니다.
     const names = [...cats, ...new Set(list.map((x) => x.category).filter((c) => !cats.includes(c)))];
     const sum = list.reduce((s, x) => s + num(x.amount), 0);
     heading(sh, '자산 구성 비중');
@@ -155,7 +163,7 @@
     // 총자산 추이
     heading(sh, '총자산 추이 (최근 12개월)');
     const trend = [];
-    for (let i = 11; i >= 0; i--) { const mm = shiftMonth(m, -i); trend.push([mm, assetsOfMonth(mm).reduce((s, x) => s + num(x.amount), 0)]); }
+    for (let i = 11; i >= 0; i--) { const mm = shiftMonth(m, -i); trend.push([mm, assetsOfMonth(mm).filter((x) => !x.excludeTotal).reduce((s, x) => s + num(x.amount), 0)]); }
     table(sh, [{ h: '월', t: 'text' }, { h: '총자산(원)', t: 'money' }], trend);
     // AI 인사이트
     const insight = ((el('aiInsight') || {}).innerText || '').split('\n').map((s) => s.trim()).filter(Boolean);
@@ -165,22 +173,23 @@
 
   // ---------- 시트: 자산 관리 ----------
   function buildAssets(wb, m) {
-    const sh = makeSheet(wb, '자산 관리', '자산 관리 · ' + monthLabel(m), '월말 기준 자산 기록입니다. 이월 항목은 이전 달에서 이어진 자산입니다.');
+    const sh = makeSheet(wb, '자산 관리', '자산 관리 · ' + monthLabel(m), '월말 기준 자산 기록입니다. 이월 항목은 이전 달에서 이어진 자산이고, ‘합계 제외’로 표시한 항목은 합계에서 빠집니다.');
     const items = assetsOfMonth(m).slice().sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
     const cols = [
       { h: '만기 완료', t: 'text' }, { h: '유형', t: 'text' }, { h: '자산명', t: 'text' }, { h: '금융기관', t: 'text' }, { h: '소유자', t: 'text' },
       { h: '금액(원)', t: 'money', sum: true }, { h: '금리', t: 'rate' }, { h: '가입일', t: 'date' }, { h: '만기일', t: 'date' },
-      { h: '만기금액(예상)(원)', t: 'money', sum: true }, { h: '이자 지급주기', t: 'text' }, { h: '메모', t: 'text' }, { h: '이월', t: 'text' },
+      { h: '만기금액(예상)(원)', t: 'money', sum: true }, { h: '이자 지급주기', t: 'text' }, { h: '메모', t: 'text' }, { h: '합계 제외', t: 'text' }, { h: '이월', t: 'text' },
     ];
     const rows = items.map((x) => [
       x.completed ? '완료' : '', x.category || '', x.name || '', x.institution || '', x.owner || '', num(x.amount), num(x.rate) / 100,
-      x.start || '', x.maturity || '', x.maturityAmount != null && x.maturityAmount !== '' ? num(x.maturityAmount) : '', x.interest || '', x.memo || '', x._carried ? '이월' : '',
+      x.start || '', x.maturity || '', x.maturityAmount != null && x.maturityAmount !== '' ? num(x.maturityAmount) : '', x.interest || '', x.memo || '', x.excludeTotal ? '제외' : '', x._carried ? '이월' : '',
     ]);
     if (!rows.length) emptyNote(sh, '이 달에 등록된 자산이 없습니다.');
-    else table(sh, cols, rows, { total: '합계', filter: true, freeze: true, fn: 'SUBTOTAL' });
+    else table(sh, cols, rows, { total: '합계', filter: true, freeze: true, fn: 'SUBTOTAL', exclCol: 12 });
     heading(sh, '유형별 합계');
-    const sum = items.reduce((s, x) => s + num(x.amount), 0), map = new Map();
-    items.forEach((x) => { const k = (x.category || '').trim() || '(없음)'; const g = map.get(k) || [k, 0, 0]; g[1] += 1; g[2] += num(x.amount); map.set(k, g); });
+    const counted = items.filter((x) => !x.excludeTotal);   // ‘합계 제외’ 항목은 유형별 합계에서도 뺍니다.
+    const sum = counted.reduce((s, x) => s + num(x.amount), 0), map = new Map();
+    counted.forEach((x) => { const k = (x.category || '').trim() || '(없음)'; const g = map.get(k) || [k, 0, 0]; g[1] += 1; g[2] += num(x.amount); map.set(k, g); });
     const grp = [...map.values()].sort((a, b) => b[2] - a[2] || a[0].localeCompare(b[0], 'ko')).map((g) => [g[0], g[1], g[2], sum ? g[2] / sum : 0]);
     table(sh, [{ h: '유형', t: 'text' }, { h: '건수', t: 'int', sum: true }, { h: '금액 합계(원)', t: 'money', sum: true }, { h: '비중', t: 'pct', sum: true }], grp, { total: '합계' });
     finish(sh);

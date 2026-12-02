@@ -143,7 +143,7 @@ th.sortable .th-filter.on{background:#155eef;color:#fff}
       tr.style.display = pass ? '' : 'none';
       if (pass) {
         shown++;
-        const n = sumCol >= 0 ? cellInfo(tr.children[sumCol], 'number').num : null;
+        const n = sumCol >= 0 && !tr.classList.contains('asset-excluded') ? cellInfo(tr.children[sumCol], 'number').num : null;   // '합계 제외' 줄은 합계에서 뺍니다
         if (n != null) sum += n;
       }
       if (cols.length && CFG[key].lockDrag) tr.draggable = false;

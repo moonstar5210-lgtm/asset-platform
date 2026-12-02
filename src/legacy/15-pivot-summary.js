@@ -3,10 +3,12 @@
 //  - '정리 기준'을 바꿔서 소유자·금융기관 등으로도 묶어 볼 수 있습니다. (기본은 유형)
 //  - 항목을 추가·수정·삭제하거나 월을 바꾸면 바로 갱신됩니다. 위 표의 정렬과는 관계없이 전체 항목 기준입니다.
 //  - 자산은 선택한 달의 항목(이월 자산 포함)이라 위쪽 '자산 합계'와 같은 기준입니다.
+//    '합계 제외'에 체크한 자산은 이 표에서도 빠집니다.
 (function () {
   const CFG = {
     assets: {
-      data: () => monthAssets(),
+      data: () => monthAssets().filter((x) => !x.excludeTotal),
+      excluded: () => monthAssets().filter((x) => x.excludeTotal).length,
       groups: [['category', '유형'], ['owner', '소유자'], ['institution', '금융기관'], ['interest', '이자 지급주기']],
       values: [['amount', '금액 합계']],
       mount(box) { const h = document.getElementById('v77AssetHistory'); if (h) h.parentNode.insertBefore(box, h); },
@@ -139,7 +141,8 @@
     ], true);
     table.append(thead, tbody);
     ui.wrap.appendChild(table);
-    ui.note.textContent = '위 표의 항목을 ' + gname + ' 기준으로 모은 합계입니다. 비중은 ' + cfg.values[0][1].replace(' 합계', '') + ' 기준입니다.';
+    const ex = cfg.excluded ? cfg.excluded() : 0;
+    ui.note.textContent = '위 표의 항목을 ' + gname + ' 기준으로 모은 합계입니다. 비중은 ' + cfg.values[0][1].replace(' 합계', '') + ' 기준입니다.' + (ex ? ' ‘합계 제외’로 체크한 ' + ex + '건은 빠져 있습니다.' : '');
   }
 
   // 표를 다시 그릴 때마다 합계도 다시 계산
