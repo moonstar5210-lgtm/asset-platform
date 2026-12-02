@@ -1,0 +1,4 @@
+/* 부채 추가 팝업 (자산 추가 팝업의 .v710-modal 스타일을 그대로 사용) */
+#debtAddModal .form-card { box-shadow: none; border: 0; padding: 0; margin: 0; }
+#debtAddModal .card-title { display: none; }
+#debtAddModal .form-actions { justify-content: flex-end; }
